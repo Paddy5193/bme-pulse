@@ -3,7 +3,7 @@ import {
   Film, Calendar as CalendarIcon, Plus, X, MessageCircle, Scissors, Clapperboard,
   User, Users, ChevronLeft, ChevronRight, Check, Camera, Mic, Music, Star, Flag,
   Clock, Link as LinkIcon, FileText, Send, ThumbsUp, Hourglass, PenLine, Trash2,
-  LayoutGrid, ArrowLeft, AlertTriangle, BarChart2, AtSign, LogOut, Menu, HardDrive,
+  LayoutGrid, ArrowLeft, AlertTriangle, BarChart2, AtSign, LogOut, Menu, HardDrive, UserCheck,
 } from "lucide-react";
 
 // ---- Design tokens (angelehnt an bluemediaent.de: fette Statement-Zahlen, kräftiges Blau, hoher Kontrast) ----
@@ -21,6 +21,8 @@ const ALLOWED_EMAILS = [
   "p.mueller@bluemediaent.com",
   "l.schwarz@bluemediaent.com",
   "n.steege@bluemediaent.com",
+  "d.schlotter-vilchez@bluemediaent.com",
+  "m.sonnenwald@bluemediaent.com",
   // weitere Team-E-Mails hier eintragen
 ];
 
@@ -34,7 +36,6 @@ const STATUS = [
 const EVENT_TYPES = [
   { key: "dreh", label: "Drehtag", color: "#FFB020" },
   { key: "schnitt", label: "Schnitttag", color: "#B565FF" },
-  { key: "anwesenheit", label: "Anwesenheit", color: "#2F63FF" },
   { key: "sonstiges", label: "Sonstiges", color: "#838EAC" },
 ];
 const CLIENT_STATUS = [
@@ -125,6 +126,27 @@ function useMe() {
   return { me, save, clear, loading };
 }
 
+function useReadMentions() {
+  const [readIds, setReadIds] = useState([]);
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await window.storage.get("read-mentions", false);
+        if (res && res.value) setReadIds(JSON.parse(res.value));
+      } catch (e) { /* none read yet */ }
+    })();
+  }, []);
+  const markRead = useCallback((id) => {
+    setReadIds((cur) => {
+      if (cur.includes(id)) return cur;
+      const next = [...cur, id];
+      window.storage.set("read-mentions", JSON.stringify(next), false).catch(() => {});
+      return next;
+    });
+  }, []);
+  return { readIds, markRead };
+}
+
 // ---------- small building blocks ----------
 function Pill({ color, children }) {
   return (
@@ -142,12 +164,16 @@ function Avatar({ name }) {
     </span>
   );
 }
-function StatBlock({ value, label, color }) {
+function StatBlock({ value, label, color, onClick, active }) {
   return (
-    <div className="rounded-xl p-4" style={{ background: "linear-gradient(160deg, #141C31 0%, #0D1220 100%)", border: "1px solid #26304A" }}>
+    <button
+      onClick={onClick}
+      className="rounded-xl p-4 text-left w-full"
+      style={{ background: "linear-gradient(160deg, #141C31 0%, #0D1220 100%)", border: active ? `1px solid ${color || "#4CD3FF"}` : "1px solid #26304A" }}
+    >
       <div style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "2.6rem", lineHeight: 1, color: color || "#F2F4FB", letterSpacing: "0.01em" }}>{value}</div>
       <div className="text-xs mt-1" style={{ color: "#838EAC" }}>{label}</div>
-    </div>
+    </button>
   );
 }
 function Watermark() {
@@ -328,26 +354,41 @@ function PackageBlock({ pkg, onUpdate, onRemove }) {
 }
 
 // ---------- project detail (own "sub-page") ----------
-function ProjectDetail({ project, me, people, events, onBack, onPatch, onAddComment, onAddUpdate, onAddPackage, onUpdatePackage, onRemovePackage, onDelete }) {
+function ProjectDetail({ project, me, people, events, onBack, onPatch, onAddComment, onEditComment, onDeleteComment, onAddUpdate, onEditUpdate, onDeleteUpdate, onAddNote, onEditNote, onDeleteNote, onAddPackage, onUpdatePackage, onRemovePackage, onDelete }) {
   const [section, setSection] = useState("konzept");
   const [commentText, setCommentText] = useState("");
+  const [editingUpdateId, setEditingUpdateId] = useState(null);
+  const [editingUpdateText, setEditingUpdateText] = useState("");
+  const [editingCommentId, setEditingCommentId] = useState(null);
+  const [editingCommentText, setEditingCommentText] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(null);
   const [commentMentions, setCommentMentions] = useState([]);
   const [updateText, setUpdateText] = useState("");
   const [conceptText, setConceptText] = useState(project.conceptText || "");
   const [conceptLink, setConceptLink] = useState(project.conceptLink || "");
   const [diskLabel, setDiskLabel] = useState(project.diskLabel || "");
+  const [clientCompany, setClientCompany] = useState(project.clientCompany || "");
+  const [clientContact, setClientContact] = useState(project.clientContact || "");
+  const [clientEmail, setClientEmail] = useState(project.clientEmail || "");
+  const [clientPhone, setClientPhone] = useState(project.clientPhone || "");
+  const [clientWebsite, setClientWebsite] = useState(project.clientWebsite || "");
+  const [noteText, setNoteText] = useState("");
+  const [editingNoteId, setEditingNoteId] = useState(null);
+  const [editingNoteText, setEditingNoteText] = useState("");
   const [pkgName, setPkgName] = useState("");
   const [pkgTotal, setPkgTotal] = useState("");
   const status = STATUS.find((s) => s.key === project.status) || STATUS[0];
   const dLeft = daysUntil(project.deadline);
+  const fvLeft = daysUntil(project.firstVersionDue);
   const projectEvents = (events || []).filter((e) => e.projectId === project.id).sort((a, b) => a.date.localeCompare(b.date));
 
   const tabs = [
-    { key: "konzept", label: "Konzept", icon: FileText },
+    { key: "konzept", label: "Cutter Info", icon: FileText },
     { key: "pakete", label: "Pakete", icon: Scissors },
     { key: "termine", label: "Termine", icon: CalendarIcon },
     { key: "verlauf", label: "Verlauf", icon: Clock },
     { key: "feedback", label: "Feedback", icon: MessageCircle },
+    { key: "notizen", label: "Notizen", icon: PenLine },
   ];
 
   return (
@@ -364,7 +405,15 @@ function ProjectDetail({ project, me, people, events, onBack, onPatch, onAddComm
             <div className="flex-1 min-w-0">
               <div className="flex items-start justify-between gap-2">
                 <h1 style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.8rem", color: "#F2F4FB", letterSpacing: "0.01em" }}>{project.title}</h1>
-                <button onClick={onDelete} style={{ color: "#838EAC" }} title="Projekt löschen"><Trash2 size={16} /></button>
+                {confirmDelete?.type === "project" ? (
+                  <span className="flex items-center gap-1.5 text-xs shrink-0" style={{ color: "#FF5C7A" }}>
+                    Projekt wirklich löschen?
+                    <button onClick={() => { onDelete(); setConfirmDelete(null); }} className="px-1.5 py-0.5 rounded" style={{ background: "#FF5C7A22", border: "1px solid #FF5C7A55" }}>Ja</button>
+                    <button onClick={() => setConfirmDelete(null)} className="px-1.5 py-0.5 rounded" style={{ background: "#171C2C", border: "1px solid #232B42" }}>Nein</button>
+                  </span>
+                ) : (
+                  <button onClick={() => setConfirmDelete({ type: "project" })} style={{ color: "#838EAC" }} title="Projekt löschen"><Trash2 size={16} /></button>
+                )}
               </div>
               <textarea
                 defaultValue={project.description}
@@ -374,21 +423,70 @@ function ProjectDetail({ project, me, people, events, onBack, onPatch, onAddComm
                 className="w-full mt-1 px-0 py-0 text-sm outline-none resize-none bg-transparent"
                 style={{ color: "#838EAC" }}
               />
-              <div className="flex items-center gap-3 mt-3 flex-wrap">
-                <select value={project.status} onChange={(e) => onPatch({ status: e.target.value })} className="text-xs rounded-md px-2 py-1 outline-none" style={{ background: "#06080F", border: `1px solid ${status.color}66`, color: status.color, fontFamily: "'IBM Plex Mono', monospace" }}>
-                  {STATUS.map((s) => <option key={s.key} value={s.key} style={{ background: "#10141F", color: "#F2F4FB" }}>{s.label}</option>)}
-                </select>
-                <div className="flex items-center gap-1.5 text-xs" style={{ color: "#838EAC" }}>
-                  <span style={{ fontFamily: "'IBM Plex Mono', monospace" }}>Start</span>
-                  <input type="date" value={project.start || ""} onChange={(e) => onPatch({ start: e.target.value })} className="bg-transparent outline-none text-xs" style={{ color: "inherit", fontFamily: "'IBM Plex Mono', monospace", colorScheme: "dark" }} />
+              <div className="mt-5 pt-4 grid grid-cols-2 sm:grid-cols-4 gap-4" style={{ borderTop: "1px solid #232B42" }}>
+                <div>
+                  <div className="text-[10px] uppercase mb-1.5" style={{ color: "#5A6480", fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.12em" }}>Status</div>
+                  <select value={project.status} onChange={(e) => onPatch({ status: e.target.value })} className="w-full text-sm rounded-lg px-2.5 py-2 outline-none" style={{ background: "#06080F", border: `1px solid ${status.color}55`, color: status.color, fontFamily: "'IBM Plex Mono', monospace" }}>
+                    {STATUS.map((s) => <option key={s.key} value={s.key} style={{ background: "#10141F", color: "#F2F4FB" }}>{s.label}</option>)}
+                  </select>
                 </div>
-                <div className="flex items-center gap-1.5 text-xs" style={{ color: dLeft !== null && dLeft <= 3 ? "#FFB020" : "#838EAC" }}>
-                  {dLeft !== null && dLeft < 0 && <AlertTriangle size={13} color="#FF5C7A" />}
-                  <span style={{ fontFamily: "'IBM Plex Mono', monospace" }}>Ende</span>
-                  <input type="date" value={project.deadline || ""} onChange={(e) => onPatch({ deadline: e.target.value })} className="bg-transparent outline-none text-xs" style={{ color: "inherit", fontFamily: "'IBM Plex Mono', monospace", colorScheme: "dark" }} />
-                  {dLeft !== null && (dLeft < 0 ? <span>überfällig</span> : <span>noch {dLeft} Tage</span>)}
+                <div>
+                  <div className="text-[10px] uppercase mb-1.5" style={{ color: "#5A6480", fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.12em" }}>Start</div>
+                  <input type="date" value={project.start || ""} onChange={(e) => onPatch({ start: e.target.value })} className="w-full text-sm rounded-lg px-2.5 py-2 outline-none" style={{ background: "#06080F", border: "1px solid #26304A", color: "#F2F4FB", fontFamily: "'IBM Plex Mono', monospace", colorScheme: "dark" }} />
                 </div>
-                <PeoplePicker people={people} selected={project.assignees || []} onToggle={(name) => { const cur = project.assignees || []; onPatch({ assignees: cur.includes(name) ? cur.filter((n) => n !== name) : [...cur, name] }); }} />
+                <div>
+                  <div className="text-[10px] uppercase mb-1.5 flex items-center gap-1" style={{ color: dLeft !== null && dLeft <= 3 ? "#FFB020" : "#5A6480", fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.12em" }}>
+                    Ende {dLeft !== null && dLeft < 0 && <AlertTriangle size={11} color="#FF5C7A" />}
+                  </div>
+                  <input type="date" value={project.deadline || ""} onChange={(e) => onPatch({ deadline: e.target.value })} className="w-full text-sm rounded-lg px-2.5 py-2 outline-none" style={{ background: "#06080F", border: `1px solid ${dLeft !== null && dLeft <= 3 ? "#FFB02066" : "#26304A"}`, color: dLeft !== null && dLeft < 0 ? "#FF5C7A" : "#F2F4FB", fontFamily: "'IBM Plex Mono', monospace", colorScheme: "dark" }} />
+                  {dLeft !== null && (
+                    <div className="text-[11px] mt-1" style={{ color: dLeft < 0 ? "#FF5C7A" : dLeft <= 3 ? "#FFB020" : "#5A6480" }}>{dLeft < 0 ? "überfällig" : `noch ${dLeft} Tage`}</div>
+                  )}
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase mb-1.5" style={{ color: "#5A6480", fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.12em" }}>Team</div>
+                  <div className="rounded-lg px-2.5 py-2 flex items-center" style={{ background: "#06080F", border: "1px solid #26304A", minHeight: 38 }}>
+                    <PeoplePicker people={people} selected={project.assignees || []} onToggle={(name) => { const cur = project.assignees || []; onPatch({ assignees: cur.includes(name) ? cur.filter((n) => n !== name) : [...cur, name] }); }} />
+                  </div>
+                </div>
+              </div>
+
+              <div
+                className="mt-4 rounded-xl p-4 flex items-center justify-between gap-3 flex-wrap"
+                style={{ background: "#FFB02014", border: "1px solid #FFB02066" }}
+              >
+                <div className="flex items-center gap-2.5">
+                  <Flag size={18} color="#FFB020" />
+                  <div>
+                    <div className="text-[10px] uppercase" style={{ color: "#FFB020", fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.12em" }}>Erste Version muss fertig sein</div>
+                    <div className="text-xs mt-0.5" style={{ color: "#C99A4A" }}>Wann die erste Version raus an den Kunden geht</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="date"
+                    value={project.firstVersionDue || ""}
+                    onChange={(e) => onPatch({ firstVersionDue: e.target.value })}
+                    className="text-sm rounded-lg px-2.5 py-2 outline-none font-semibold"
+                    style={{ background: "#06080F", border: "1px solid #FFB02066", color: "#FFB020", fontFamily: "'IBM Plex Mono', monospace", colorScheme: "dark" }}
+                  />
+                  {fvLeft !== null && (
+                    <span className="text-xs font-semibold" style={{ color: fvLeft < 0 ? "#FF5C7A" : "#FFB020" }}>{fvLeft < 0 ? "überfällig" : `noch ${fvLeft} Tage`}</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-4 pt-4" style={{ borderTop: "1px solid #232B42" }}>
+                <div className="text-[10px] uppercase mb-2.5 flex items-center gap-1.5" style={{ color: "#5A6480", fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.12em" }}>
+                  <Users size={11} /> Kunde
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <input value={clientCompany} onChange={(e) => setClientCompany(e.target.value)} onBlur={() => onPatch({ clientCompany })} placeholder="Firmenname" className="text-sm rounded-lg px-2.5 py-2 outline-none" style={inputStyle} />
+                  <input value={clientContact} onChange={(e) => setClientContact(e.target.value)} onBlur={() => onPatch({ clientContact })} placeholder="Ansprechpartner" className="text-sm rounded-lg px-2.5 py-2 outline-none" style={inputStyle} />
+                  <input value={clientEmail} onChange={(e) => setClientEmail(e.target.value)} onBlur={() => onPatch({ clientEmail })} placeholder="E-Mail-Adresse" type="email" className="text-sm rounded-lg px-2.5 py-2 outline-none" style={inputStyle} />
+                  <input value={clientPhone} onChange={(e) => setClientPhone(e.target.value)} onBlur={() => onPatch({ clientPhone })} placeholder="Telefonnummer" className="text-sm rounded-lg px-2.5 py-2 outline-none" style={inputStyle} />
+                  <input value={clientWebsite} onChange={(e) => setClientWebsite(e.target.value)} onBlur={() => onPatch({ clientWebsite })} placeholder="Webseite" className="text-sm rounded-lg px-2.5 py-2 outline-none" style={inputStyle} />
+                </div>
               </div>
             </div>
           </div>
@@ -413,6 +511,48 @@ function ProjectDetail({ project, me, people, events, onBack, onPatch, onAddComm
           <div className="flex items-center gap-2">
             <HardDrive size={13} color="#838EAC" />
             <input value={diskLabel} onChange={(e) => setDiskLabel(e.target.value)} onBlur={() => onPatch({ diskLabel })} placeholder="Festplatte / Festplattennummer, wo das Projekt gespeichert ist" className="flex-1 px-3 py-2 rounded-lg text-sm outline-none" style={inputStyle} />
+          </div>
+        </div>
+      )}
+
+      {section === "notizen" && (
+        <div className="space-y-2">
+          {(project.notesList || []).length === 0 && <div className="text-sm" style={{ color: "#838EAC" }}>Noch keine Notizen.</div>}
+          {[...(project.notesList || [])].reverse().map((n) => (
+            <div key={n.id} className="text-sm rounded-lg px-3 py-2" style={{ background: "linear-gradient(160deg, #141C31 0%, #0D1220 100%)", border: "1px solid #26304A" }}>
+              <div className="flex items-center justify-between mb-0.5">
+                <span className="font-medium" style={{ color: "#2F63FF" }}>{n.author}</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span style={{ color: "#838EAC", fontFamily: "'IBM Plex Mono', monospace", fontSize: "0.7rem" }}>{fmtDate(n.createdAt)}</span>
+                  {n.author === me.name && editingNoteId !== n.id && confirmDelete?.id !== n.id && (
+                    <>
+                      <button onClick={() => { setEditingNoteId(n.id); setEditingNoteText(n.text); }} style={{ color: "#838EAC" }}><PenLine size={12} /></button>
+                      <button onClick={() => setConfirmDelete({ type: "note", id: n.id })} style={{ color: "#838EAC" }}><Trash2 size={12} /></button>
+                    </>
+                  )}
+                  {confirmDelete?.type === "note" && confirmDelete.id === n.id && (
+                    <span className="flex items-center gap-1.5 text-xs" style={{ color: "#FF5C7A" }}>
+                      Löschen?
+                      <button onClick={() => { onDeleteNote(n.id); setConfirmDelete(null); }} className="px-1.5 py-0.5 rounded" style={{ background: "#FF5C7A22", border: "1px solid #FF5C7A55" }}>Ja</button>
+                      <button onClick={() => setConfirmDelete(null)} className="px-1.5 py-0.5 rounded" style={{ background: "#171C2C", border: "1px solid #232B42" }}>Nein</button>
+                    </span>
+                  )}
+                </div>
+              </div>
+              {editingNoteId === n.id ? (
+                <div className="flex gap-2 mt-1">
+                  <input value={editingNoteText} onChange={(e) => setEditingNoteText(e.target.value)} className="flex-1 px-2 py-1 rounded-md text-sm outline-none" style={inputStyle} />
+                  <button onClick={() => { if (editingNoteText.trim()) onEditNote(n.id, editingNoteText.trim()); setEditingNoteId(null); }} style={{ color: "#29D398" }}><Check size={15} /></button>
+                  <button onClick={() => setEditingNoteId(null)} style={{ color: "#838EAC" }}><X size={15} /></button>
+                </div>
+              ) : (
+                <span style={{ color: "#F2F4FB" }}>{n.text}</span>
+              )}
+            </div>
+          ))}
+          <div className="flex gap-2">
+            <input value={noteText} onChange={(e) => setNoteText(e.target.value)} placeholder="Notiz hinzufügen…" className="flex-1 px-3 py-2 rounded-lg text-sm outline-none" style={inputStyle} />
+            <button onClick={() => { if (!noteText.trim()) return; onAddNote({ id: uid(), author: me.name, text: noteText.trim(), createdAt: Date.now() }); setNoteText(""); }} className="px-3 rounded-lg text-sm" style={{ background: "linear-gradient(135deg, #3E74FF 0%, #7C5CFF 100%)", color: "#fff", boxShadow: "0 4px 16px -4px #2F63FF66" }}>Speichern</button>
           </div>
         </div>
       )}
@@ -456,12 +596,35 @@ function ProjectDetail({ project, me, people, events, onBack, onPatch, onAddComm
           {[...(project.updates || [])].reverse().map((u) => (
             <div key={u.id} className="text-sm rounded-lg px-3 py-2 flex items-start gap-2" style={{ background: "linear-gradient(160deg, #141C31 0%, #0D1220 100%)", border: "1px solid #26304A" }}>
               <Avatar name={u.author} />
-              <div className="flex-1">
+              <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between">
                   <span className="font-medium" style={{ color: "#2F63FF" }}>{u.author}</span>
-                  <span style={{ color: "#838EAC", fontFamily: "'IBM Plex Mono', monospace", fontSize: "0.7rem" }}>{fmtDate(u.createdAt)}</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span style={{ color: "#838EAC", fontFamily: "'IBM Plex Mono', monospace", fontSize: "0.7rem" }}>{fmtDate(u.createdAt)}</span>
+                    {u.author === me.name && editingUpdateId !== u.id && confirmDelete?.id !== u.id && (
+                      <>
+                        <button onClick={() => { setEditingUpdateId(u.id); setEditingUpdateText(u.text); }} style={{ color: "#838EAC" }}><PenLine size={12} /></button>
+                        <button onClick={() => setConfirmDelete({ type: "update", id: u.id })} style={{ color: "#838EAC" }}><Trash2 size={12} /></button>
+                      </>
+                    )}
+                    {confirmDelete?.type === "update" && confirmDelete.id === u.id && (
+                      <span className="flex items-center gap-1.5 text-xs" style={{ color: "#FF5C7A" }}>
+                        Wirklich löschen?
+                        <button onClick={() => { onDeleteUpdate(u.id); setConfirmDelete(null); }} className="px-1.5 py-0.5 rounded" style={{ background: "#FF5C7A22", border: "1px solid #FF5C7A55" }}>Ja</button>
+                        <button onClick={() => setConfirmDelete(null)} className="px-1.5 py-0.5 rounded" style={{ background: "#171C2C", border: "1px solid #232B42" }}>Nein</button>
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <span style={{ color: "#F2F4FB" }}>{u.text}</span>
+                {editingUpdateId === u.id ? (
+                  <div className="flex gap-2 mt-1">
+                    <input value={editingUpdateText} onChange={(e) => setEditingUpdateText(e.target.value)} className="flex-1 px-2 py-1 rounded-md text-sm outline-none" style={inputStyle} />
+                    <button onClick={() => { if (editingUpdateText.trim()) onEditUpdate(u.id, editingUpdateText.trim()); setEditingUpdateId(null); }} style={{ color: "#29D398" }}><Check size={15} /></button>
+                    <button onClick={() => setEditingUpdateId(null)} style={{ color: "#838EAC" }}><X size={15} /></button>
+                  </div>
+                ) : (
+                  <span style={{ color: "#F2F4FB" }}>{u.text}</span>
+                )}
               </div>
             </div>
           ))}
@@ -479,14 +642,37 @@ function ProjectDetail({ project, me, people, events, onBack, onPatch, onAddComm
             <div key={c.id} className="text-sm rounded-lg px-3 py-2" style={{ background: (c.mentions || []).length > 0 ? "#2F63FF14" : "#10141F", border: `1px solid ${(c.mentions || []).length > 0 ? "#2F63FF55" : "#232B42"}` }}>
               <div className="flex items-center justify-between mb-0.5">
                 <span className="font-medium" style={{ color: "#2F63FF" }}>{c.author}</span>
-                <span style={{ color: "#838EAC", fontFamily: "'IBM Plex Mono', monospace", fontSize: "0.7rem" }}>{fmtDate(c.createdAt)}</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span style={{ color: "#838EAC", fontFamily: "'IBM Plex Mono', monospace", fontSize: "0.7rem" }}>{fmtDate(c.createdAt)}</span>
+                  {c.author === me.name && editingCommentId !== c.id && confirmDelete?.id !== c.id && (
+                    <>
+                      <button onClick={() => { setEditingCommentId(c.id); setEditingCommentText(c.text); }} style={{ color: "#838EAC" }}><PenLine size={12} /></button>
+                      <button onClick={() => setConfirmDelete({ type: "comment", id: c.id })} style={{ color: "#838EAC" }}><Trash2 size={12} /></button>
+                    </>
+                  )}
+                  {confirmDelete?.type === "comment" && confirmDelete.id === c.id && (
+                    <span className="flex items-center gap-1.5 text-xs" style={{ color: "#FF5C7A" }}>
+                      Wirklich löschen?
+                      <button onClick={() => { onDeleteComment(c.id); setConfirmDelete(null); }} className="px-1.5 py-0.5 rounded" style={{ background: "#FF5C7A22", border: "1px solid #FF5C7A55" }}>Ja</button>
+                      <button onClick={() => setConfirmDelete(null)} className="px-1.5 py-0.5 rounded" style={{ background: "#171C2C", border: "1px solid #232B42" }}>Nein</button>
+                    </span>
+                  )}
+                </div>
               </div>
               {(c.mentions || []).length > 0 && (
                 <div className="flex flex-wrap gap-1 mb-1">
                   {c.mentions.map((n) => <span key={n} className="text-[11px] px-1.5 py-0.5 rounded" style={{ background: "#2F63FF33", color: "#4CD3FF" }}>@{n}</span>)}
                 </div>
               )}
-              <span style={{ color: "#F2F4FB" }}>{c.text}</span>
+              {editingCommentId === c.id ? (
+                <div className="flex gap-2 mt-1">
+                  <input value={editingCommentText} onChange={(e) => setEditingCommentText(e.target.value)} className="flex-1 px-2 py-1 rounded-md text-sm outline-none" style={inputStyle} />
+                  <button onClick={() => { if (editingCommentText.trim()) onEditComment(c.id, editingCommentText.trim()); setEditingCommentId(null); }} style={{ color: "#29D398" }}><Check size={15} /></button>
+                  <button onClick={() => setEditingCommentId(null)} style={{ color: "#838EAC" }}><X size={15} /></button>
+                </div>
+              ) : (
+                <span style={{ color: "#F2F4FB" }}>{c.text}</span>
+              )}
             </div>
           ))}
           <div className="flex gap-2 items-center flex-wrap">
@@ -565,6 +751,20 @@ function Dashboard({ data, onOpenProject, me }) {
   }, [data.projects, data.people]);
   const maxPersonCount = Math.max(1, ...byPerson.map(([, c]) => c));
 
+  const [activeFilter, setActiveFilter] = useState(null);
+  const filterLists = {
+    total: data.projects,
+    schnitt: data.projects.filter((p) => p.status === "schnitt"),
+    soonDeadlines: data.projects.filter((p) => { const d = daysUntil(p.deadline); return d !== null && d <= 7; }),
+    awaitingClient: data.projects.filter((p) => (p.packages || []).some((pk) => pk.clientStatus === "wartet" || pk.clientStatus === "geschickt")),
+  };
+  const filterLabels = {
+    total: "Alle Projekte",
+    schnitt: "Projekte im Schnitt",
+    soonDeadlines: "Deadline in weniger als 7 Tagen",
+    awaitingClient: "Warten auf Kunden-Feedback",
+  };
+
   const hour = new Date().getHours();
   const dayGreeting = hour < 12 ? "Guten Morgen" : hour < 18 ? "Guten Tag" : "Guten Abend";
 
@@ -575,11 +775,27 @@ function Dashboard({ data, onOpenProject, me }) {
       <p className="text-sm mb-4" style={{ color: "#838EAC" }}>Schön, dass du da bist. Lass uns kreativ werden.</p>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
-        <StatBlock value={stats.total} label="Projekte gesamt" />
-        <StatBlock value={stats.byStatus.schnitt || 0} label="im Schnitt" color="#B565FF" />
-        <StatBlock value={stats.soonDeadlines} label="Deadline < 7 Tage" color="#FFB020" />
-        <StatBlock value={stats.awaitingClient} label="warten auf Kunde" color="#4CD3FF" />
+        <StatBlock value={stats.total} label="Projekte gesamt" active={activeFilter === "total"} onClick={() => setActiveFilter(activeFilter === "total" ? null : "total")} />
+        <StatBlock value={stats.byStatus.schnitt || 0} label="im Schnitt" color="#B565FF" active={activeFilter === "schnitt"} onClick={() => setActiveFilter(activeFilter === "schnitt" ? null : "schnitt")} />
+        <StatBlock value={stats.soonDeadlines} label="Deadline < 7 Tage" color="#FFB020" active={activeFilter === "soonDeadlines"} onClick={() => setActiveFilter(activeFilter === "soonDeadlines" ? null : "soonDeadlines")} />
+        <StatBlock value={stats.awaitingClient} label="warten auf Kunde" color="#4CD3FF" active={activeFilter === "awaitingClient"} onClick={() => setActiveFilter(activeFilter === "awaitingClient" ? null : "awaitingClient")} />
       </div>
+
+      {activeFilter && (
+        <div className="mb-6">
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-sm font-semibold" style={{ color: "#838EAC" }}>{filterLabels[activeFilter]}</h3>
+            <button onClick={() => setActiveFilter(null)} style={{ color: "#838EAC" }}><X size={15} /></button>
+          </div>
+          {filterLists[activeFilter].length === 0 ? (
+            <div className="text-sm py-6 text-center rounded-xl" style={{ border: "1px dashed #232B42", color: "#838EAC" }}>Keine Projekte in dieser Kategorie.</div>
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {filterLists[activeFilter].map((p) => <ProjectRow key={p.id} project={p} onOpen={() => onOpenProject(p.id)} />)}
+            </div>
+          )}
+        </div>
+      )}
 
       {byPerson.length > 0 && (
         <div className="mb-6">
@@ -648,7 +864,7 @@ function ProjectsView({ data, save, me, openProjectId, setOpenProjectId }) {
   const patchProject = (id, patch) => save({ ...data, projects: data.projects.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
   const addProject = () => {
     if (!title.trim()) return;
-    save({ ...data, projects: [{ id: uid(), title: title.trim(), description: desc.trim(), status: "idee", icon: "film", iconColor: "#2F63FF", assignees: [], comments: [], updates: [], packages: [], conceptText: "", conceptLink: "", diskLabel: "", start: "", deadline: "", createdAt: Date.now() }, ...data.projects] });
+    save({ ...data, projects: [{ id: uid(), title: title.trim(), description: desc.trim(), status: "idee", icon: "film", iconColor: "#2F63FF", assignees: [], comments: [], updates: [], packages: [], notesList: [], conceptText: "", conceptLink: "", diskLabel: "", clientCompany: "", clientContact: "", clientEmail: "", clientPhone: "", clientWebsite: "", start: "", deadline: "", createdAt: Date.now() }, ...data.projects] });
     setTitle(""); setDesc(""); setShowForm(false);
   };
   const deleteProject = (id) => { save({ ...data, projects: data.projects.filter((p) => p.id !== id) }); setOpenProjectId(null); };
@@ -663,7 +879,14 @@ function ProjectsView({ data, save, me, openProjectId, setOpenProjectId }) {
         onBack={() => setOpenProjectId(null)}
         onPatch={(patch) => patchProject(openProject.id, patch)}
         onAddComment={(c) => patchProject(openProject.id, { comments: [...(openProject.comments || []), c] })}
+        onEditComment={(id, text) => patchProject(openProject.id, { comments: (openProject.comments || []).map((c) => (c.id === id ? { ...c, text } : c)) })}
+        onDeleteComment={(id) => patchProject(openProject.id, { comments: (openProject.comments || []).filter((c) => c.id !== id) })}
         onAddUpdate={(u) => patchProject(openProject.id, { updates: [...(openProject.updates || []), u] })}
+        onEditUpdate={(id, text) => patchProject(openProject.id, { updates: (openProject.updates || []).map((u) => (u.id === id ? { ...u, text } : u)) })}
+        onDeleteUpdate={(id) => patchProject(openProject.id, { updates: (openProject.updates || []).filter((u) => u.id !== id) })}
+        onAddNote={(n) => patchProject(openProject.id, { notesList: [...(openProject.notesList || []), n] })}
+        onEditNote={(id, text) => patchProject(openProject.id, { notesList: (openProject.notesList || []).map((n) => (n.id === id ? { ...n, text } : n)) })}
+        onDeleteNote={(id) => patchProject(openProject.id, { notesList: (openProject.notesList || []).filter((n) => n.id !== id) })}
         onAddPackage={(pkg) => patchProject(openProject.id, { packages: [...(openProject.packages || []), pkg] })}
         onUpdatePackage={(pkgId, patch) => patchProject(openProject.id, { packages: (openProject.packages || []).map((pk) => (pk.id === pkgId ? { ...pk, ...patch } : pk)) })}
         onRemovePackage={(pkgId) => patchProject(openProject.id, { packages: (openProject.packages || []).filter((pk) => pk.id !== pkgId) })}
@@ -693,9 +916,28 @@ function ProjectsView({ data, save, me, openProjectId, setOpenProjectId }) {
         <div className="text-center py-14 rounded-xl" style={{ border: "1px dashed #232B42", color: "#838EAC" }}>Noch keine Projekte. Leg das erste an.</div>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        {data.projects.map((p) => <ProjectRow key={p.id} project={p} onOpen={() => setOpenProjectId(p.id)} />)}
-      </div>
+      {data.projects.length > 0 && (
+        <div className="flex gap-3 overflow-x-auto -mx-4 px-4 pb-2" style={{ scrollbarWidth: "none" }}>
+          {STATUS.map((s) => {
+            const inColumn = data.projects.filter((p) => p.status === s.key);
+            return (
+              <div key={s.key} className="shrink-0" style={{ width: 260 }}>
+                <div className="flex items-center gap-2 mb-2 px-1">
+                  <span className="w-2 h-2 rounded-full" style={{ background: s.color }} />
+                  <span className="text-sm font-semibold" style={{ color: "#F2F4FB" }}>{s.label}</span>
+                  <span className="text-xs ml-auto" style={{ color: "#838EAC", fontFamily: "'IBM Plex Mono', monospace" }}>{inColumn.length}</span>
+                </div>
+                <div className="space-y-2">
+                  {inColumn.length === 0 && (
+                    <div className="text-xs text-center py-6 rounded-lg" style={{ border: "1px dashed #232B42", color: "#4A5170" }}>Keine Projekte</div>
+                  )}
+                  {inColumn.map((p) => <ProjectRow key={p.id} project={p} onOpen={() => setOpenProjectId(p.id)} />)}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -707,6 +949,9 @@ function CalendarView({ data, save, me }) {
   const [label, setLabel] = useState("");
   const [evPeople, setEvPeople] = useState([]);
   const [projectId, setProjectId] = useState("");
+  const [rangeEnd, setRangeEnd] = useState("");
+  const [editingEventId, setEditingEventId] = useState(null);
+  const [editingEventPeople, setEditingEventPeople] = useState([]);
   const people = data.people || [];
 
   const first = new Date(cursor.y, cursor.m, 1);
@@ -718,10 +963,19 @@ function CalendarView({ data, save, me }) {
 
   const addEvent = () => {
     if (!selected || (!projectId && !label.trim())) return;
-    save({ ...data, events: [...data.events, { id: uid(), date: dateKey(selected), type, projectId: projectId || null, label: label.trim(), author: me.name, people: evPeople }] });
-    setLabel(""); setEvPeople([]); setProjectId("");
+    const startDate = dateKey(selected);
+    const endDate = rangeEnd && rangeEnd > startDate ? rangeEnd : startDate;
+    const seriesId = uid();
+    const newEvents = [];
+    for (let d = new Date(startDate + "T00:00:00"); d <= new Date(endDate + "T00:00:00"); d.setDate(d.getDate() + 1)) {
+      const dk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      newEvents.push({ id: uid(), date: dk, type, projectId: projectId || null, label: label.trim(), author: me.name, people: evPeople, seriesId });
+    }
+    save({ ...data, events: [...data.events, ...newEvents] });
+    setLabel(""); setEvPeople([]); setProjectId(""); setRangeEnd("");
   };
   const removeEvent = (id) => save({ ...data, events: data.events.filter((e) => e.id !== id) });
+  const updateEvent = (id, patch) => save({ ...data, events: data.events.map((e) => (e.id === id ? { ...e, ...patch } : e)) });
 
   const cells = [];
   for (let i = 0; i < startOffset; i++) cells.push(null);
@@ -749,7 +1003,7 @@ function CalendarView({ data, save, me }) {
           const evs = eventsFor(day);
           const isSel = selected === day;
           return (
-            <button key={i} onClick={() => setSelected(day)} className="aspect-square rounded-lg p-1.5 text-left flex flex-col" style={{ background: isSel ? "#171C2C" : "#10141F", border: isSel ? "1px solid #2F63FF" : "1px solid #232B42" }}>
+            <button key={i} onClick={() => { setSelected(day); setRangeEnd(""); }} className="aspect-square rounded-lg p-1.5 text-left flex flex-col" style={{ background: isSel ? "#171C2C" : "#10141F", border: isSel ? "1px solid #2F63FF" : "1px solid #232B42" }}>
               <span className="text-xs" style={{ color: "#838EAC", fontFamily: "'IBM Plex Mono', monospace" }}>{day}</span>
               <div className="flex flex-wrap gap-0.5 mt-auto">
                 {evs.slice(0, 3).map((e) => <span key={e.id} className="w-1.5 h-1.5 rounded-full" style={{ background: EVENT_TYPES.find((t) => t.key === e.type)?.color }} />)}
@@ -762,21 +1016,42 @@ function CalendarView({ data, save, me }) {
       {selected && (
         <div className="mt-4 p-4 rounded-xl" style={{ background: "linear-gradient(160deg, #141C31 0%, #0D1220 100%)", border: "1px solid #26304A" }}>
           <div className="text-sm mb-2" style={{ color: "#F2F4FB", fontFamily: "'IBM Plex Mono', monospace" }}>{dateKey(selected)}</div>
+          <div className="flex items-center gap-2 mb-3 text-xs" style={{ color: "#838EAC" }}>
+            <span>bis (optional, für mehrtägige Termine)</span>
+            <input type="date" value={rangeEnd} min={dateKey(selected)} onChange={(e) => setRangeEnd(e.target.value)} className="px-2 py-1 rounded-md text-xs outline-none" style={{ background: "#06080F", border: "1px solid #26304A", color: "#F2F4FB", fontFamily: "'IBM Plex Mono', monospace", colorScheme: "dark" }} />
+            {rangeEnd && rangeEnd > dateKey(selected) && (
+              <button onClick={() => setRangeEnd("")} style={{ color: "#4CD3FF" }}>zurücksetzen</button>
+            )}
+          </div>
           <div className="space-y-1.5 mb-3">
             {eventsFor(selected).map((e) => {
               const t = EVENT_TYPES.find((tt) => tt.key === e.type);
               const proj = data.projects.find((p) => p.id === e.projectId);
+              const isEditing = editingEventId === e.id;
               return (
                 <div key={e.id} className="flex items-center justify-between text-sm rounded-lg px-2.5 py-1.5" style={{ background: "#06080F" }}>
-                  <div>
+                  <div className="flex-1 min-w-0">
                     <div style={{ color: "#F2F4FB" }}>
                       <span style={{ color: t?.color }}>{t?.label}</span>
                       {proj && <> · <span style={{ color: "#4CD3FF" }}>{proj.title}</span></>}
                       {e.label && <> · {e.label}</>}
                     </div>
-                    {(e.people || []).length > 0 && <div className="flex -space-x-1.5 mt-1">{e.people.map((n) => <Avatar key={n} name={n} />)}</div>}
+                    {isEditing ? (
+                      <div className="flex items-center gap-2 mt-1.5">
+                        <PeoplePicker people={people} selected={editingEventPeople} onToggle={(n) => setEditingEventPeople((cur) => cur.includes(n) ? cur.filter((x) => x !== n) : [...cur, n])} align="left" />
+                        <button onClick={() => { updateEvent(e.id, { people: editingEventPeople }); setEditingEventId(null); }} style={{ color: "#29D398" }}><Check size={15} /></button>
+                        <button onClick={() => setEditingEventId(null)} style={{ color: "#838EAC" }}><X size={15} /></button>
+                      </div>
+                    ) : (
+                      (e.people || []).length > 0 && <div className="flex -space-x-1.5 mt-1">{e.people.map((n) => <Avatar key={n} name={n} />)}</div>
+                    )}
                   </div>
-                  <button onClick={() => removeEvent(e.id)} style={{ color: "#838EAC" }}><X size={14} /></button>
+                  {!isEditing && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button onClick={() => { setEditingEventId(e.id); setEditingEventPeople(e.people || []); }} style={{ color: "#838EAC" }}><PenLine size={13} /></button>
+                      <button onClick={() => removeEvent(e.id)} style={{ color: "#838EAC" }}><X size={14} /></button>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -805,7 +1080,9 @@ const ZOOM_LEVELS = [
   { key: "2w", label: "2 Wochen", days: 14, w: 48 },
   { key: "1m", label: "1 Monat", days: 30, w: 30 },
   { key: "3m", label: "3 Monate", days: 90, w: 14 },
+  { key: "1y", label: "Jahr", days: 0, w: 0 },
 ];
+const MONTH_NAMES = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
 function TimelineView({ data, onOpenProject }) {
   const [zoom, setZoom] = useState("1m");
@@ -813,6 +1090,7 @@ function TimelineView({ data, onOpenProject }) {
   const DAY_W = level.w;
   const DAYS = level.days;
   const [winStart, setWinStart] = useState(() => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - 3); return d; });
+  const [yearCursor, setYearCursor] = useState(() => new Date().getFullYear());
 
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const dayIndex = (dateStr) => Math.round((new Date(dateStr + "T00:00:00") - winStart) / 86400000);
@@ -823,7 +1101,19 @@ function TimelineView({ data, onOpenProject }) {
   const withoutDates = data.projects.filter((p) => !p.start || !p.deadline);
 
   const shift = (n) => setWinStart((w) => { const d = new Date(w); d.setDate(d.getDate() + n); return d; });
-  const goToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - 3); setWinStart(d); };
+  const goToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - 3); setWinStart(d); setYearCursor(new Date().getFullYear()); };
+
+  const isYear = zoom === "1y";
+  const goPrev = () => (isYear ? setYearCursor((y) => y - 1) : shift(-7));
+  const goNext = () => (isYear ? setYearCursor((y) => y + 1) : shift(7));
+
+  const monthKey = (m) => `${yearCursor}-${String(m + 1).padStart(2, "0")}`;
+  const monthIndexOfDate = (dateStr, year) => {
+    const d = new Date(dateStr + "T00:00:00");
+    if (d.getFullYear() < year) return -1;
+    if (d.getFullYear() > year) return 12;
+    return d.getMonth();
+  };
 
   return (
     <div>
@@ -837,15 +1127,82 @@ function TimelineView({ data, onOpenProject }) {
               </button>
             ))}
           </div>
-          <button onClick={() => shift(-7)} style={{ color: "#838EAC" }}><ChevronLeft size={18} /></button>
-          <button onClick={goToday} className="text-xs px-2 py-1 rounded-md" style={{ color: "#4CD3FF", border: "1px solid #232B42" }}>Heute</button>
-          <button onClick={() => shift(7)} style={{ color: "#838EAC" }}><ChevronRight size={18} /></button>
+          <button onClick={goPrev} style={{ color: "#838EAC" }}><ChevronLeft size={18} /></button>
+          {isYear ? (
+            <button onClick={() => setYearCursor(new Date().getFullYear())} className="text-sm px-2" style={{ color: "#F2F4FB", fontFamily: "'IBM Plex Mono', monospace" }}>{yearCursor}</button>
+          ) : (
+            <button onClick={goToday} className="text-xs px-2 py-1 rounded-md" style={{ color: "#4CD3FF", border: "1px solid #232B42" }}>Heute</button>
+          )}
+          <button onClick={goNext} style={{ color: "#838EAC" }}><ChevronRight size={18} /></button>
         </div>
       </div>
 
       {withDates.length === 0 ? (
         <div className="text-center py-14 rounded-xl mb-4" style={{ border: "1px dashed #232B42", color: "#838EAC" }}>
           Noch keine Projekte mit Start- und Enddatum. Trag beides im jeweiligen Projekt ein, dann erscheint hier der Balken.
+        </div>
+      ) : isYear ? (
+        <div className="rounded-xl overflow-x-auto" style={{ background: "linear-gradient(160deg, #141C31 0%, #0D1220 100%)", border: "1px solid #26304A" }}>
+          <div style={{ minWidth: 160 + 12 * 70 }}>
+            {/* month header */}
+            <div className="flex sticky top-0 z-10" style={{ background: "#10141F", borderBottom: "1px solid #232B42" }}>
+              <div style={{ width: 160 }} className="shrink-0" />
+              {MONTH_NAMES.map((m, i) => {
+                const isCurrentMonth = today.getFullYear() === yearCursor && today.getMonth() === i;
+                return (
+                  <div key={m} style={{ width: 70 }} className="shrink-0 text-center py-2">
+                    <div
+                      className="text-xs mx-auto flex items-center justify-center px-2 py-1 rounded-full"
+                      style={{ color: isCurrentMonth ? "#06080F" : "#F2F4FB", background: isCurrentMonth ? "#4CD3FF" : "transparent", fontWeight: isCurrentMonth ? 700 : 400, width: "fit-content" }}
+                    >
+                      {m}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* rows */}
+            <div className="relative">
+              {today.getFullYear() === yearCursor && (
+                <div className="absolute top-0 bottom-0" style={{ left: 160 + today.getMonth() * 70 + 35, width: 1, background: "#4CD3FF66" }} />
+              )}
+              {withDates.map((p) => {
+                const status = STATUS.find((s) => s.key === p.status) || STATUS[0];
+                const startM = monthIndexOfDate(p.start, yearCursor);
+                const endM = monthIndexOfDate(p.deadline, yearCursor);
+                const visible = endM >= 0 && startM < 12;
+                const clStart = Math.max(0, startM);
+                const clEnd = Math.min(11, endM);
+                return (
+                  <div key={p.id} className="flex items-center" style={{ height: 52, borderTop: "1px solid #171C2C" }}>
+                    <div style={{ width: 160 }} className="shrink-0 px-3 flex items-center gap-1.5 min-w-0">
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ background: status.color }} />
+                      <span className="text-xs truncate" style={{ color: "#F2F4FB" }}>{p.title}</span>
+                    </div>
+                    <div style={{ width: 12 * 70, position: "relative", height: "100%" }}>
+                      {visible && (
+                        <button
+                          onClick={() => onOpenProject(p.id)}
+                          className="absolute top-1/2 -translate-y-1/2 rounded-lg px-2.5 flex items-center text-xs font-medium truncate"
+                          style={{
+                            left: clStart * 70 + 3,
+                            width: Math.max(66, (clEnd - clStart + 1) * 70 - 6),
+                            height: 26,
+                            background: status.color + "33",
+                            border: `1px solid ${status.color}`,
+                            color: status.color,
+                          }}
+                        >
+                          {p.title}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       ) : (
         <div className="rounded-xl overflow-x-auto" style={{ background: "linear-gradient(160deg, #141C31 0%, #0D1220 100%)", border: "1px solid #26304A" }}>
@@ -942,31 +1299,208 @@ function useMentions(data, me) {
   }, [data.projects, me.name]);
 }
 
-function MentionsView({ data, me, onOpenProject }) {
+function MentionsView({ data, me, onOpenProject, readIds, markRead }) {
   const mentions = useMentions(data, me);
+  const unreadCount = mentions.filter((m) => !readIds.includes(m.id)).length;
   return (
     <div>
-      <h2 style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.5rem", color: "#F2F4FB", letterSpacing: "0.02em" }} className="mb-4">Für dich</h2>
+      <div className="flex items-center justify-between mb-4">
+        <h2 style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.5rem", color: "#F2F4FB", letterSpacing: "0.02em" }}>Für dich</h2>
+        {unreadCount > 0 && <span className="text-xs" style={{ color: "#FFB020" }}>{unreadCount} ungelesen</span>}
+      </div>
       {mentions.length === 0 && (
         <div className="text-center py-14 rounded-xl" style={{ border: "1px dashed #232B42", color: "#838EAC" }}>Noch niemand hat dich markiert. Sobald dich jemand in einem Projekt-Feedback erwähnt, landet es hier.</div>
       )}
       <div className="space-y-2">
-        {mentions.map((m) => (
-          <button key={m.id} onClick={() => onOpenProject(m.projectId)} className="w-full text-left rounded-xl p-4" style={{ background: "#2F63FF14", border: "1px solid #2F63FF55" }}>
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-sm font-medium" style={{ color: "#2F63FF" }}>{m.author} <span style={{ color: "#838EAC" }}>· {m.project}</span></span>
-              <span style={{ color: "#838EAC", fontFamily: "'IBM Plex Mono', monospace", fontSize: "0.7rem" }}>{fmtDate(m.createdAt)}</span>
-            </div>
-            <div className="text-sm" style={{ color: "#F2F4FB" }}>{m.text}</div>
+        {mentions.map((m) => {
+          const unread = !readIds.includes(m.id);
+          return (
+            <button
+              key={m.id}
+              onClick={() => { markRead(m.id); onOpenProject(m.projectId); }}
+              className="w-full text-left rounded-xl p-4 flex items-start gap-2"
+              style={unread ? { background: "#2F63FF14", border: "1px solid #2F63FF55" } : { background: "linear-gradient(160deg, #141C31 0%, #0D1220 100%)", border: "1px solid #232B42", opacity: 0.65 }}
+            >
+              {unread && <span className="w-2 h-2 rounded-full mt-1.5 shrink-0" style={{ background: "#FFB020" }} />}
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-sm font-medium" style={{ color: unread ? "#2F63FF" : "#838EAC" }}>{m.author} <span style={{ color: "#838EAC" }}>· {m.project}</span></span>
+                  <span style={{ color: "#838EAC", fontFamily: "'IBM Plex Mono', monospace", fontSize: "0.7rem" }}>{fmtDate(m.createdAt)}</span>
+                </div>
+                <div className="text-sm" style={{ color: unread ? "#F2F4FB" : "#838EAC" }}>{m.text}</div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ---------- attendance calendar ----------
+const ATTENDANCE_COLORS = ["#2F63FF", "#FFB020", "#B565FF", "#29D398", "#FF5C7A", "#4CD3FF", "#F2A65A", "#7C5CFF"];
+
+function AttendanceView({ data, save, me }) {
+  const [cursor, setCursor] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() }; });
+  const [selected, setSelected] = useState(null);
+  const [rangeEnd, setRangeEnd] = useState("");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [startTime, setStartTime] = useState("09:00");
+  const [endTime, setEndTime] = useState("17:00");
+  const [editingId, setEditingId] = useState(null);
+  const [editStartTime, setEditStartTime] = useState("");
+  const [editEndTime, setEditEndTime] = useState("");
+
+  const attendance = data.attendance || [];
+  const peopleColors = data.peopleColors || {};
+  const myColor = peopleColors[me.name] || ATTENDANCE_COLORS[0];
+
+  const first = new Date(cursor.y, cursor.m, 1);
+  const startOffset = (first.getDay() + 6) % 7;
+  const daysInMonth = new Date(cursor.y, cursor.m + 1, 0).getDate();
+  const monthName = first.toLocaleDateString("de-DE", { month: "long", year: "numeric" });
+  const dateKey = (day) => `${cursor.y}-${String(cursor.m + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  const entriesFor = (day) => attendance.filter((a) => a.date === dateKey(day));
+
+  const setMyColor = (color) => save({ ...data, peopleColors: { ...peopleColors, [me.name]: color } });
+  const updateEntry = (id, patch) => save({ ...data, attendance: attendance.map((a) => (a.id === id ? { ...a, ...patch } : a)) });
+
+  const addRange = () => {
+    if (!selected) return;
+    const startDate = dateKey(selected);
+    const endDate = rangeEnd && rangeEnd > startDate ? rangeEnd : startDate;
+    const newEntries = [];
+    for (let d = new Date(startDate + "T00:00:00"); d <= new Date(endDate + "T00:00:00"); d.setDate(d.getDate() + 1)) {
+      const dk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      if (!attendance.some((a) => a.date === dk && a.person === me.name)) {
+        newEntries.push({ id: uid(), date: dk, person: me.name, color: myColor, startTime, endTime });
+      }
+    }
+    save({ ...data, attendance: [...attendance, ...newEntries] });
+    setRangeEnd("");
+  };
+
+  const removeEntry = (id) => save({ ...data, attendance: attendance.filter((a) => a.id !== id) });
+
+  const cells = [];
+  for (let i = 0; i < startOffset; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+
+  return (
+    <div>
+      <div className="flex items-center gap-2.5 mb-1">
+        <UserCheck size={18} color="#4CD3FF" />
+        <h2 style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.5rem", color: "#F2F4FB", letterSpacing: "0.02em" }}>Anwesenheit</h2>
+      </div>
+      <p className="text-sm mb-4" style={{ color: "#838EAC" }}>Hey {me.name.split(" ")[0]}, schön, dass du da bist! Trag hier ein, wann du arbeitest, damit das ganze Team Bescheid weiß.</p>
+
+      <div className="flex items-center justify-between mb-4">
+        <div className="relative">
+          <button onClick={() => setPickerOpen((o) => !o)} className="flex items-center gap-2 text-xs px-2.5 py-1.5 rounded-lg" style={{ background: "linear-gradient(160deg, #141C31 0%, #0D1220 100%)", border: "1px solid #26304A", color: "#F2F4FB" }}>
+            <span className="w-3 h-3 rounded-full" style={{ background: myColor }} />
+            Meine Farbe
           </button>
+          {pickerOpen && (
+            <div className="absolute z-20 mt-1.5 p-2.5 rounded-xl flex gap-2 flex-wrap w-40" style={{ background: "#171C2C", border: "1px solid #232B42" }}>
+              {ATTENDANCE_COLORS.map((c) => (
+                <button key={c} onClick={() => { setMyColor(c); setPickerOpen(false); }} className="w-6 h-6 rounded-full" style={{ background: c, outline: myColor === c ? "2px solid #F2F4FB" : "none", outlineOffset: "2px" }} />
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <button onClick={() => setCursor((c) => (c.m === 0 ? { y: c.y - 1, m: 11 } : { y: c.y, m: c.m - 1 }))} style={{ color: "#838EAC" }}><ChevronLeft size={18} /></button>
+          <span className="text-sm capitalize w-36 text-center" style={{ color: "#F2F4FB", fontFamily: "'IBM Plex Mono', monospace" }}>{monthName}</span>
+          <button onClick={() => setCursor((c) => (c.m === 11 ? { y: c.y + 1, m: 0 } : { y: c.y, m: c.m + 1 }))} style={{ color: "#838EAC" }}><ChevronRight size={18} /></button>
+        </div>
+      </div>
+
+      {Object.keys(peopleColors).length > 0 && (
+        <div className="flex flex-wrap gap-2 mb-3">
+          {Object.entries(peopleColors).map(([p, c]) => <Pill key={p} color={c}>{p}</Pill>)}
+        </div>
+      )}
+
+      <div className="grid grid-cols-7 gap-1.5 mb-1">
+        {["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((d) => (
+          <div key={d} className="text-center text-xs py-1" style={{ color: "#838EAC", fontFamily: "'IBM Plex Mono', monospace" }}>{d}</div>
         ))}
       </div>
+      <div className="grid grid-cols-7 gap-1.5">
+        {cells.map((day, i) => {
+          if (!day) return <div key={i} />;
+          const entries = entriesFor(day);
+          const isSel = selected === day;
+          return (
+            <button key={i} onClick={() => { setSelected(day); setRangeEnd(""); }} className="aspect-square rounded-lg p-1.5 text-left flex flex-col" style={{ background: isSel ? "#171C2C" : "#10141F", border: isSel ? "1px solid #2F63FF" : "1px solid #232B42" }}>
+              <span className="text-xs" style={{ color: "#838EAC", fontFamily: "'IBM Plex Mono', monospace" }}>{day}</span>
+              <div className="flex flex-wrap gap-0.5 mt-auto">
+                {entries.slice(0, 4).map((a) => <span key={a.id} className="w-1.5 h-1.5 rounded-full" style={{ background: a.color }} />)}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {selected && (
+        <div className="mt-4 p-4 rounded-xl" style={{ background: "linear-gradient(160deg, #141C31 0%, #0D1220 100%)", border: "1px solid #26304A" }}>
+          <div className="text-sm mb-2" style={{ color: "#F2F4FB", fontFamily: "'IBM Plex Mono', monospace" }}>{dateKey(selected)}</div>
+          <div className="space-y-1.5 mb-3">
+            {entriesFor(selected).map((a) => (
+              <div key={a.id} className="flex items-center justify-between text-sm rounded-lg px-2.5 py-1.5" style={{ background: "#06080F" }}>
+                {editingId === a.id ? (
+                  <div className="flex items-center gap-2 flex-wrap flex-1">
+                    <input type="time" value={editStartTime} onChange={(e) => setEditStartTime(e.target.value)} className="px-2 py-1 rounded-md text-xs outline-none" style={{ background: "#10141F", border: "1px solid #26304A", color: "#F2F4FB", colorScheme: "dark" }} />
+                    <span style={{ color: "#838EAC" }}>–</span>
+                    <input type="time" value={editEndTime} onChange={(e) => setEditEndTime(e.target.value)} className="px-2 py-1 rounded-md text-xs outline-none" style={{ background: "#10141F", border: "1px solid #26304A", color: "#F2F4FB", colorScheme: "dark" }} />
+                    <button onClick={() => { updateEntry(a.id, { startTime: editStartTime, endTime: editEndTime }); setEditingId(null); }} style={{ color: "#29D398" }}><Check size={15} /></button>
+                    <button onClick={() => setEditingId(null)} style={{ color: "#838EAC" }}><X size={15} /></button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-2">
+                      <Avatar name={a.person} />
+                      <span style={{ color: "#F2F4FB" }}>{a.person}</span>
+                      <span className="w-2 h-2 rounded-full" style={{ background: a.color }} />
+                      {(a.startTime || a.endTime) && (
+                        <span className="text-xs" style={{ color: "#838EAC", fontFamily: "'IBM Plex Mono', monospace" }}>{a.startTime || "?"}–{a.endTime || "?"}</span>
+                      )}
+                    </div>
+                    {a.person === me.name && (
+                      <div className="flex items-center gap-2">
+                        <button onClick={() => { setEditingId(a.id); setEditStartTime(a.startTime || "09:00"); setEditEndTime(a.endTime || "17:00"); }} style={{ color: "#838EAC" }}><PenLine size={13} /></button>
+                        <button onClick={() => removeEntry(a.id)} style={{ color: "#838EAC" }}><X size={14} /></button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            ))}
+            {entriesFor(selected).length === 0 && <div className="text-sm" style={{ color: "#838EAC" }}>Noch niemand eingetragen.</div>}
+          </div>
+          <div className="flex items-center gap-2 mb-3 text-xs flex-wrap" style={{ color: "#838EAC" }}>
+            <span>Uhrzeit</span>
+            <input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} className="px-2 py-1 rounded-md text-xs outline-none" style={{ background: "#06080F", border: "1px solid #26304A", color: "#F2F4FB", colorScheme: "dark" }} />
+            <span>–</span>
+            <input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} className="px-2 py-1 rounded-md text-xs outline-none" style={{ background: "#06080F", border: "1px solid #26304A", color: "#F2F4FB", colorScheme: "dark" }} />
+          </div>
+          <div className="flex items-center gap-2 mb-3 text-xs" style={{ color: "#838EAC" }}>
+            <span>bis (optional, für mehrere Tage am Stück)</span>
+            <input type="date" value={rangeEnd} min={dateKey(selected)} onChange={(e) => setRangeEnd(e.target.value)} className="px-2 py-1 rounded-md text-xs outline-none" style={{ background: "#06080F", border: "1px solid #26304A", color: "#F2F4FB", fontFamily: "'IBM Plex Mono', monospace", colorScheme: "dark" }} />
+          </div>
+          <button onClick={addRange} className="px-3 py-2 rounded-lg text-sm flex items-center gap-1.5" style={{ background: "linear-gradient(135deg, #3E74FF 0%, #7C5CFF 100%)", color: "#fff", boxShadow: "0 4px 16px -4px #2F63FF66" }}>
+            <span className="w-2.5 h-2.5 rounded-full" style={{ background: myColor }} />
+            Ich arbeite
+          </button>
+        </div>
+      )}
     </div>
   );
 }
 
 export default function App() {
   const { me, save: saveMe, clear: logout, loading: meLoading } = useMe();
+  const { readIds, markRead } = useReadMentions();
   const { data, save, loading, error } = useAppData();
   const [tab, setTab] = useState("dashboard");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -984,6 +1518,7 @@ export default function App() {
     { key: "projects", label: "Projekte", icon: Film },
     { key: "calendar", label: "Termine", icon: CalendarIcon },
     { key: "timeline", label: "Zeitschiene", icon: BarChart2 },
+    { key: "attendance", label: "Anwesenheit", icon: UserCheck },
     { key: "mentions", label: "Für dich", icon: AtSign },
   ];
 
@@ -999,7 +1534,7 @@ export default function App() {
   if (!me) return <IdentityGate onDone={saveMe} />;
 
   const goToProject = (id) => { setOpenProjectId(id); setTab("projects"); };
-  const myMentionCount = data.projects.reduce((a, p) => a + (p.comments || []).filter((c) => (c.mentions || []).includes(me.name)).length, 0);
+  const myMentionCount = data.projects.reduce((a, p) => a + (p.comments || []).filter((c) => (c.mentions || []).includes(me.name) && !readIds.includes(c.id)).length, 0);
 
   return (
     <div className="min-h-screen" style={{ background: "radial-gradient(circle at 12% -10%, #1B2C63 0%, transparent 42%), radial-gradient(circle at 92% 5%, #3B1B63 0%, transparent 38%), #06080F", fontFamily: "'Inter', sans-serif" }}>
@@ -1065,7 +1600,12 @@ export default function App() {
         {tab === "projects" && <ProjectsView data={data} save={save} me={me} openProjectId={openProjectId} setOpenProjectId={setOpenProjectId} />}
         {tab === "calendar" && <CalendarView data={data} save={save} me={me} />}
         {tab === "timeline" && <TimelineView data={data} onOpenProject={goToProject} />}
-        {tab === "mentions" && <MentionsView data={data} me={me} onOpenProject={goToProject} />}
+        {tab === "attendance" && <AttendanceView data={data} save={save} me={me} />}
+        {tab === "mentions" && <MentionsView data={data} me={me} onOpenProject={goToProject} readIds={readIds} markRead={markRead} />}
+
+        <div className="text-center text-xs mt-10 pb-2" style={{ color: "#3A425E", fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.04em" }}>
+          BME Pulse powered by Blue Media Entertainment
+        </div>
       </div>
     </div>
   );
