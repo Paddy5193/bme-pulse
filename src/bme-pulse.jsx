@@ -3,7 +3,7 @@ import {
   Film, Calendar as CalendarIcon, Plus, X, MessageCircle, Scissors, Clapperboard,
   User, Users, ChevronLeft, ChevronRight, Check, Camera, Mic, Music, Star, Flag,
   Clock, Link as LinkIcon, FileText, Send, ThumbsUp, Hourglass, PenLine, Trash2,
-  LayoutGrid, ArrowLeft, AlertTriangle, BarChart2, AtSign, LogOut, Menu, HardDrive, UserCheck,
+  LayoutGrid, ArrowLeft, AlertTriangle, BarChart2, AtSign, LogOut, Menu, HardDrive, UserCheck, CheckSquare, Archive, Search, Repeat, ChevronDown,
 } from "lucide-react";
 
 // ---- Design tokens (angelehnt an bluemediaent.de: fette Statement-Zahlen, kräftiges Blau, hoher Kontrast) ----
@@ -412,7 +412,12 @@ function ProjectDetail({ project, me, people, events, onBack, onPatch, onAddComm
                     <button onClick={() => setConfirmDelete(null)} className="px-1.5 py-0.5 rounded" style={{ background: "#171C2C", border: "1px solid #232B42" }}>Nein</button>
                   </span>
                 ) : (
-                  <button onClick={() => setConfirmDelete({ type: "project" })} style={{ color: "#838EAC" }} title="Projekt löschen"><Trash2 size={16} /></button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button onClick={() => onPatch({ archived: !project.archived })} style={{ color: project.archived ? "#4CD3FF" : "#838EAC" }} title={project.archived ? "Aus Archiv holen" : "Archivieren"}>
+                      <Archive size={16} />
+                    </button>
+                    <button onClick={() => setConfirmDelete({ type: "project" })} style={{ color: "#838EAC" }} title="Projekt löschen"><Trash2 size={16} /></button>
+                  </div>
                 )}
               </div>
               <textarea
@@ -858,6 +863,7 @@ function ProjectsView({ data, save, me, openProjectId, setOpenProjectId }) {
   const [showForm, setShowForm] = useState(false);
   const [title, setTitle] = useState("");
   const [desc, setDesc] = useState("");
+  const [showArchive, setShowArchive] = useState(false);
   const people = data.people || [];
   const openProject = data.projects.find((p) => p.id === openProjectId);
 
@@ -895,6 +901,9 @@ function ProjectsView({ data, save, me, openProjectId, setOpenProjectId }) {
     );
   }
 
+  const activeProjects = data.projects.filter((p) => !p.archived);
+  const archivedProjects = data.projects.filter((p) => p.archived);
+
   return (
     <div>
       <div className="flex items-center justify-between mb-4">
@@ -912,14 +921,14 @@ function ProjectsView({ data, save, me, openProjectId, setOpenProjectId }) {
         </div>
       )}
 
-      {data.projects.length === 0 && !showForm && (
+      {activeProjects.length === 0 && !showForm && (
         <div className="text-center py-14 rounded-xl" style={{ border: "1px dashed #232B42", color: "#838EAC" }}>Noch keine Projekte. Leg das erste an.</div>
       )}
 
-      {data.projects.length > 0 && (
+      {activeProjects.length > 0 && (
         <div className="flex gap-3 overflow-x-auto -mx-4 px-4 pb-2" style={{ scrollbarWidth: "none" }}>
           {STATUS.map((s) => {
-            const inColumn = data.projects.filter((p) => p.status === s.key);
+            const inColumn = activeProjects.filter((p) => p.status === s.key);
             return (
               <div key={s.key} className="shrink-0" style={{ width: 260 }}>
                 <div className="flex items-center gap-2 mb-2 px-1">
@@ -938,6 +947,20 @@ function ProjectsView({ data, save, me, openProjectId, setOpenProjectId }) {
           })}
         </div>
       )}
+
+      {archivedProjects.length > 0 && (
+        <div className="mt-6">
+          <button onClick={() => setShowArchive((s) => !s)} className="flex items-center gap-1.5 text-sm" style={{ color: "#838EAC" }}>
+            <ChevronDown size={14} style={{ transform: showArchive ? "rotate(180deg)" : "none", transition: "transform .15s" }} />
+            Archiv ({archivedProjects.length})
+          </button>
+          {showArchive && (
+            <div className="grid gap-2 sm:grid-cols-2 mt-2">
+              {archivedProjects.map((p) => <ProjectRow key={p.id} project={p} onOpen={() => setOpenProjectId(p.id)} />)}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -950,6 +973,8 @@ function CalendarView({ data, save, me }) {
   const [evPeople, setEvPeople] = useState([]);
   const [projectId, setProjectId] = useState("");
   const [rangeEnd, setRangeEnd] = useState("");
+  const [repeat, setRepeat] = useState("none");
+  const [repeatUntil, setRepeatUntil] = useState("");
   const [editingEventId, setEditingEventId] = useState(null);
   const [editingEventPeople, setEditingEventPeople] = useState([]);
   const people = data.people || [];
@@ -964,15 +989,27 @@ function CalendarView({ data, save, me }) {
   const addEvent = () => {
     if (!selected || (!projectId && !label.trim())) return;
     const startDate = dateKey(selected);
-    const endDate = rangeEnd && rangeEnd > startDate ? rangeEnd : startDate;
     const seriesId = uid();
     const newEvents = [];
-    for (let d = new Date(startDate + "T00:00:00"); d <= new Date(endDate + "T00:00:00"); d.setDate(d.getDate() + 1)) {
-      const dk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      newEvents.push({ id: uid(), date: dk, type, projectId: projectId || null, label: label.trim(), author: me.name, people: evPeople, seriesId });
+    if (repeat !== "none" && repeatUntil && repeatUntil > startDate) {
+      const until = new Date(repeatUntil + "T00:00:00");
+      for (let d = new Date(startDate + "T00:00:00"); d <= until; ) {
+        const dk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        newEvents.push({ id: uid(), date: dk, type, projectId: projectId || null, label: label.trim(), author: me.name, people: evPeople, seriesId });
+        if (repeat === "weekly") d.setDate(d.getDate() + 7);
+        else if (repeat === "biweekly") d.setDate(d.getDate() + 14);
+        else if (repeat === "monthly") d.setMonth(d.getMonth() + 1);
+        else break;
+      }
+    } else {
+      const endDate = rangeEnd && rangeEnd > startDate ? rangeEnd : startDate;
+      for (let d = new Date(startDate + "T00:00:00"); d <= new Date(endDate + "T00:00:00"); d.setDate(d.getDate() + 1)) {
+        const dk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        newEvents.push({ id: uid(), date: dk, type, projectId: projectId || null, label: label.trim(), author: me.name, people: evPeople, seriesId });
+      }
     }
     save({ ...data, events: [...data.events, ...newEvents] });
-    setLabel(""); setEvPeople([]); setProjectId(""); setRangeEnd("");
+    setLabel(""); setEvPeople([]); setProjectId(""); setRangeEnd(""); setRepeat("none"); setRepeatUntil("");
   };
   const removeEvent = (id) => save({ ...data, events: data.events.filter((e) => e.id !== id) });
   const updateEvent = (id, patch) => save({ ...data, events: data.events.map((e) => (e.id === id ? { ...e, ...patch } : e)) });
@@ -1003,7 +1040,7 @@ function CalendarView({ data, save, me }) {
           const evs = eventsFor(day);
           const isSel = selected === day;
           return (
-            <button key={i} onClick={() => { setSelected(day); setRangeEnd(""); }} className="aspect-square rounded-lg p-1.5 text-left flex flex-col" style={{ background: isSel ? "#171C2C" : "#10141F", border: isSel ? "1px solid #2F63FF" : "1px solid #232B42" }}>
+            <button key={i} onClick={() => { setSelected(day); setRangeEnd(""); setRepeat("none"); setRepeatUntil(""); }} className="aspect-square rounded-lg p-1.5 text-left flex flex-col" style={{ background: isSel ? "#171C2C" : "#10141F", border: isSel ? "1px solid #2F63FF" : "1px solid #232B42" }}>
               <span className="text-xs" style={{ color: "#838EAC", fontFamily: "'IBM Plex Mono', monospace" }}>{day}</span>
               <div className="flex flex-wrap gap-0.5 mt-auto">
                 {evs.slice(0, 3).map((e) => <span key={e.id} className="w-1.5 h-1.5 rounded-full" style={{ background: EVENT_TYPES.find((t) => t.key === e.type)?.color }} />)}
@@ -1018,9 +1055,25 @@ function CalendarView({ data, save, me }) {
           <div className="text-sm mb-2" style={{ color: "#F2F4FB", fontFamily: "'IBM Plex Mono', monospace" }}>{dateKey(selected)}</div>
           <div className="flex items-center gap-2 mb-3 text-xs" style={{ color: "#838EAC" }}>
             <span>bis (optional, für mehrtägige Termine)</span>
-            <input type="date" value={rangeEnd} min={dateKey(selected)} onChange={(e) => setRangeEnd(e.target.value)} className="px-2 py-1 rounded-md text-xs outline-none" style={{ background: "#06080F", border: "1px solid #26304A", color: "#F2F4FB", fontFamily: "'IBM Plex Mono', monospace", colorScheme: "dark" }} />
+            <input type="date" value={rangeEnd} min={dateKey(selected)} disabled={repeat !== "none"} onChange={(e) => setRangeEnd(e.target.value)} className="px-2 py-1 rounded-md text-xs outline-none disabled:opacity-40" style={{ background: "#06080F", border: "1px solid #26304A", color: "#F2F4FB", fontFamily: "'IBM Plex Mono', monospace", colorScheme: "dark" }} />
             {rangeEnd && rangeEnd > dateKey(selected) && (
               <button onClick={() => setRangeEnd("")} style={{ color: "#4CD3FF" }}>zurücksetzen</button>
+            )}
+          </div>
+          <div className="flex items-center gap-2 mb-3 text-xs flex-wrap" style={{ color: "#838EAC" }}>
+            <Repeat size={12} />
+            <span>Wiederholung</span>
+            <select value={repeat} onChange={(e) => setRepeat(e.target.value)} disabled={!!rangeEnd} className="px-2 py-1 rounded-md text-xs outline-none disabled:opacity-40" style={{ background: "#06080F", border: "1px solid #26304A", color: "#F2F4FB" }}>
+              <option value="none" style={{ background: "#10141F" }}>Keine</option>
+              <option value="weekly" style={{ background: "#10141F" }}>Wöchentlich</option>
+              <option value="biweekly" style={{ background: "#10141F" }}>Alle 2 Wochen</option>
+              <option value="monthly" style={{ background: "#10141F" }}>Monatlich</option>
+            </select>
+            {repeat !== "none" && (
+              <>
+                <span>bis</span>
+                <input type="date" value={repeatUntil} min={dateKey(selected)} onChange={(e) => setRepeatUntil(e.target.value)} className="px-2 py-1 rounded-md text-xs outline-none" style={{ background: "#06080F", border: "1px solid #26304A", color: "#F2F4FB", fontFamily: "'IBM Plex Mono', monospace", colorScheme: "dark" }} />
+              </>
             )}
           </div>
           <div className="space-y-1.5 mb-3">
@@ -1498,12 +1551,155 @@ function AttendanceView({ data, save, me }) {
   );
 }
 
+// ---------- personal todos ----------
+function TodosView({ me }) {
+  const [todos, setTodos] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [text, setText] = useState("");
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await window.storage.get("todos", false);
+        if (res && res.value) setTodos(JSON.parse(res.value));
+      } catch (e) { /* none yet */ }
+      finally { setLoading(false); }
+    })();
+  }, []);
+
+  const persist = async (next) => {
+    setTodos(next);
+    try { await window.storage.set("todos", JSON.stringify(next), false); } catch (e) { /* best effort */ }
+  };
+
+  const addTodo = () => {
+    if (!text.trim()) return;
+    persist([{ id: uid(), text: text.trim(), done: false, createdAt: Date.now() }, ...todos]);
+    setText("");
+  };
+  const toggleTodo = (id) => persist(todos.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
+  const removeTodo = (id) => persist(todos.filter((t) => t.id !== id));
+
+  const open = todos.filter((t) => !t.done);
+  const done = todos.filter((t) => t.done);
+
+  if (loading) return <div className="text-sm" style={{ color: "#838EAC" }}>Lädt…</div>;
+
+  return (
+    <div>
+      <h2 style={{ fontFamily: "'Bebas Neue', sans-serif", fontSize: "1.5rem", color: "#F2F4FB", letterSpacing: "0.02em" }} className="mb-1">Deine To-dos</h2>
+      <p className="text-sm mb-4" style={{ color: "#838EAC" }}>Nur du siehst diese Liste — ganz für dich persönlich.</p>
+
+      <div className="flex gap-2 mb-4">
+        <input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") addTodo(); }}
+          placeholder="Neues To-do…"
+          className="flex-1 px-3 py-2 rounded-lg text-sm outline-none"
+          style={inputStyle}
+        />
+        <button onClick={addTodo} className="px-3 rounded-lg text-sm" style={{ background: "linear-gradient(135deg, #3E74FF 0%, #7C5CFF 100%)", color: "#fff", boxShadow: "0 4px 16px -4px #2F63FF66" }}>
+          <Plus size={16} />
+        </button>
+      </div>
+
+      {todos.length === 0 && (
+        <div className="text-center py-14 rounded-xl" style={{ border: "1px dashed #232B42", color: "#838EAC" }}>Noch keine Todos. Leg los.</div>
+      )}
+
+      {open.length > 0 && (
+        <div className="space-y-2 mb-4">
+          {open.map((t) => (
+            <div key={t.id} className="flex items-center gap-3 rounded-lg px-3 py-2.5" style={{ background: "linear-gradient(160deg, #141C31 0%, #0D1220 100%)", border: "1px solid #26304A" }}>
+              <button onClick={() => toggleTodo(t.id)} className="w-5 h-5 rounded-md shrink-0" style={{ border: "1px solid #4CD3FF" }} />
+              <span className="flex-1 text-sm" style={{ color: "#F2F4FB" }}>{t.text}</span>
+              <button onClick={() => removeTodo(t.id)} style={{ color: "#838EAC" }}><Trash2 size={14} /></button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {done.length > 0 && (
+        <div>
+          <h3 className="text-sm font-semibold mb-2" style={{ color: "#838EAC" }}>Erledigt</h3>
+          <div className="space-y-2">
+            {done.map((t) => (
+              <div key={t.id} className="flex items-center gap-3 rounded-lg px-3 py-2.5" style={{ background: "#10141F", border: "1px solid #232B42", opacity: 0.6 }}>
+                <button onClick={() => toggleTodo(t.id)} className="w-5 h-5 rounded-md shrink-0 flex items-center justify-center" style={{ background: "#29D398", border: "1px solid #29D398" }}>
+                  <Check size={13} color="#06080F" />
+                </button>
+                <span className="flex-1 text-sm" style={{ color: "#838EAC", textDecoration: "line-through" }}>{t.text}</span>
+                <button onClick={() => removeTodo(t.id)} style={{ color: "#838EAC" }}><Trash2 size={14} /></button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- global search ----------
+function GlobalSearch({ data, query, onOpenProject }) {
+  const q = query.trim().toLowerCase();
+  const results = useMemo(() => {
+    const out = [];
+    data.projects.forEach((p) => {
+      const hits = [];
+      const check = (label, text) => { if (text && text.toLowerCase().includes(q)) hits.push({ label, text }); };
+      check("Titel", p.title);
+      check("Beschreibung", p.description);
+      check("Cutter Info", p.conceptText);
+      check("Festplatte", p.diskLabel);
+      check("Kunde", p.clientCompany);
+      (p.notesList || []).forEach((n) => check("Notiz", n.text));
+      (p.comments || []).forEach((c) => check("Feedback", c.text));
+      (p.updates || []).forEach((u) => check("Verlauf", u.text));
+      if (hits.length > 0) out.push({ project: p, hits: hits.slice(0, 3) });
+    });
+    return out;
+  }, [data.projects, q]);
+
+  if (!q) return null;
+
+  return (
+    <div>
+      <h3 className="text-sm font-semibold mb-3" style={{ color: "#838EAC" }}>
+        {results.length === 0 ? "Keine Treffer" : `${results.length} Treffer für "${query}"`}
+      </h3>
+      <div className="space-y-2">
+        {results.map(({ project, hits }) => {
+          const status = STATUS.find((s) => s.key === project.status) || STATUS[0];
+          return (
+            <button key={project.id} onClick={() => onOpenProject(project.id)} className="w-full text-left rounded-xl p-4" style={{ background: "linear-gradient(160deg, #141C31 0%, #0D1220 100%)", border: "1px solid #26304A" }}>
+              <div className="flex items-center gap-2 mb-1.5">
+                <span className="w-2 h-2 rounded-full shrink-0" style={{ background: status.color }} />
+                <span className="text-sm font-semibold" style={{ color: "#F2F4FB" }}>{project.title}</span>
+                {project.archived && <span className="text-[10px] px-1.5 py-0.5 rounded" style={{ background: "#232B42", color: "#838EAC" }}>Archiviert</span>}
+              </div>
+              <div className="space-y-1">
+                {hits.map((h, i) => (
+                  <div key={i} className="text-xs" style={{ color: "#838EAC" }}>
+                    <span style={{ color: "#4CD3FF" }}>{h.label}:</span> {h.text.length > 90 ? h.text.slice(0, 90) + "…" : h.text}
+                  </div>
+                ))}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const { me, save: saveMe, clear: logout, loading: meLoading } = useMe();
   const { readIds, markRead } = useReadMentions();
   const { data, save, loading, error } = useAppData();
   const [tab, setTab] = useState("dashboard");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const navRef = useRef(null);
   useEffect(() => {
     if (!menuOpen) return;
@@ -1519,6 +1715,7 @@ export default function App() {
     { key: "calendar", label: "Termine", icon: CalendarIcon },
     { key: "timeline", label: "Zeitschiene", icon: BarChart2 },
     { key: "attendance", label: "Anwesenheit", icon: UserCheck },
+    { key: "todos", label: "Deine To-dos", icon: CheckSquare },
     { key: "mentions", label: "Für dich", icon: AtSign },
   ];
 
@@ -1561,6 +1758,24 @@ export default function App() {
           </div>
         )}
 
+        <div className="relative mb-4">
+          <Search size={14} color="#5A6480" style={{ position: "absolute", left: 11, top: "50%", transform: "translateY(-50%)" }} />
+          <input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Alles durchsuchen – Projekte, Notizen, Feedback…"
+            className="w-full text-sm rounded-lg pl-8 pr-8 py-2.5 outline-none"
+            style={{ background: "linear-gradient(160deg, #141C31 0%, #0D1220 100%)", border: "1px solid #26304A", color: "#F2F4FB" }}
+          />
+          {searchQuery && (
+            <button onClick={() => setSearchQuery("")} style={{ position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)", color: "#838EAC" }}><X size={14} /></button>
+          )}
+        </div>
+
+        {searchQuery.trim() ? (
+          <GlobalSearch data={data} query={searchQuery} onOpenProject={(id) => { goToProject(id); setSearchQuery(""); }} />
+        ) : (
+        <>
         <div className="relative mb-6" ref={navRef}>
           <button
             onClick={() => setMenuOpen((o) => !o)}
@@ -1601,7 +1816,10 @@ export default function App() {
         {tab === "calendar" && <CalendarView data={data} save={save} me={me} />}
         {tab === "timeline" && <TimelineView data={data} onOpenProject={goToProject} />}
         {tab === "attendance" && <AttendanceView data={data} save={save} me={me} />}
+        {tab === "todos" && <TodosView me={me} />}
         {tab === "mentions" && <MentionsView data={data} me={me} onOpenProject={goToProject} readIds={readIds} markRead={markRead} />}
+        </>
+        )}
 
         <div className="text-center text-xs mt-10 pb-2" style={{ color: "#3A425E", fontFamily: "'IBM Plex Mono', monospace", letterSpacing: "0.04em" }}>
           BME Pulse powered by Blue Media Entertainment
